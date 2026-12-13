@@ -1,0 +1,53 @@
+name: daily-activity
+
+on:
+  schedule:
+    - cron: "0 7 * * *"
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-activity
+  cancel-in-progress: false
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Add log entries
+        run: |
+          set -euo pipefail
+          git config user.name "${{ github.repository_owner }}"
+          git config user.email "${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com"
+          today=$(date -u +%F)
+          have=$(git log --since="$today 00:00:00 +0000" --oneline | wc -l)
+          mkdir -p log
+          for i in $(seq $((have + 1)) 11); do
+            echo "$(date -u +%FT%TZ) entry $i" >> "log/$today.log"
+            git add log
+            git commit -qm "log: $today entry $i"
+          done
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push; then
+              exit 0
+            fi
+            echo "push rejected (attempt $attempt)"
+            sleep 3
+          done
+          exit 1
+
+      - name: Verify count
+        run: |
+          set -euo pipefail
+          today=$(date -u +%F)
+          count=$(git log --since="$today 00:00:00 +0000" --oneline | wc -l)
+          echo "commits today: $count"
+          if [ "$count" -lt 11 ]; then exit 1; fi
